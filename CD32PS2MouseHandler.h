@@ -46,7 +46,7 @@ class CD32PS2MouseHandler
     int z_movement();
     bool button(int);
     bool clicked(int);
-    void get_data(bool);
+    void get_data();
     uint8_t enable_data_reporting();
     uint8_t disable_data_reporting();
     void hold_incoming_data();

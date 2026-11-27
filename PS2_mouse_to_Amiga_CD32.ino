@@ -1,116 +1,76 @@
-//PS/2 to Amiga CD32 mouse translator v6.0
-//Tested on:
-//Perixx PERIMICE-201 PS/2
-//Logitech M-SBF96 PS/2
-//Genius DX-110 PS/2
-//NEW3P PS/2
-//seven levels of mouse speed
-//DPI stored in EEPROM memory
-//DPI change: Middle mouse button (hold > 1s)
-//#include <avr/wdt.h>
+//PS/2 to Amiga CD32 mouse translator v6.2
+#include <avr/wdt.h>
 #include <EEPROM.h>
 #include "CD32PS2MouseHandler.h"
 
-#define MOUSEDEBUGGER
-//#define COUNTERDEBUGGER
-#define INITDEBUGGER
-#define ATMEGA32 //uncomment for ATmega32, comment for ATmega328P
-#define MINIPINOUTV1
+//#define MOUSEDEBUGGER
 
-//=======================================//
-//   DFRobot Beetle Board
-//     compatible with
-//    Arduino Leonardo  <-> Amiga DB9
-                          // +  <-  pin 7 & pin 4 (Mouse mini DIN plug)
-                          // -  <-> pin 8 & pin 3 (Mouse mini DIN plug)
+#if defined(__AVR_ATmega32U4__)
+  #define ATMEGA32
+#endif
+
+//#define MINIPINOUTV1
+
 #if defined(ATMEGA32)
-  #define Vpin         A0 // A0  -> pin 1
-  #define VQpin        A1 // A1  -> pin 3
-  #define Hpin          9 // D9  -> pin 2
-  #define HQpin        10 //D10  -> pin 4
-  #define ButtonL       2 //SDA  -> pin 6
-  #define ButtonR      A2 // A2  -> pin 9
-  #define ButtonM       0 // RX  -> pin 5
-  //-------------------------------------------------------------------------//
-  #define MOUSE_DATA   11 //D11  -> pin 1 (Mouse mini DIN plug)
-  #define MOUSE_CLOCK   3 //SCL  -> pin 5 (Mouse mini DIN plug)
-  //-------------------------------------------------------------------------//
-  #define LED          13 //internal LED
+  #define Vpin         A0
+  #define VQpin        A1
+  #define Hpin          9
+  #define HQpin        10
+  #define ButtonL       2
+  #define ButtonR      A2
+  #define ButtonM       0
+  #define MOUSE_DATA   11
+  #define MOUSE_CLOCK   3
+  #define LED          13
 #else
-//Arduino Nano V3.0, china clone https://pl.aliexpress.com/item/1005007492500542.html
-//In the Arduino IDE, please select: Arduino Nano (old boot-loader, unless you update)
-//To avoid problems with the watchdog, it is best to flash a new bootloader or disable the watchdog.
-                          // 5V <-  pin 7 & pin 4 (Mouse mini DIN plug)
-                          //gnd <-> pin 8 & pin 3 (Mouse mini DIN plug)
-//PINOUT V1
-#if defined(MINIPINOUTV1)
-  #define Vpin          3 // D3  -> pin 1
-  #define Hpin          4 // D4  -> pin 2
-  #define VQpin         5 // D5  -> pin 3
-  #define HQpin         6 // D6  -> pin 4
-  #define ButtonL       7 // D7  -> pin 6
-  #define ButtonR       8 // D8  -> pin 9
-  #define ButtonM       9 // D9  -> pin 5
+  #if defined(MINIPINOUTV1)
+    #define Vpin          3
+    #define Hpin          4
+    #define VQpin         5
+    #define HQpin         6
+    #define ButtonL       7
+    #define ButtonR       8
+    #define ButtonM       9
+  #else
+    #define ButtonL       3
+    #define Vpin          4
+    #define Hpin          5
+    #define VQpin         6
+    #define HQpin         7
+    #define ButtonM       8
+    #define ButtonR       9
+  #endif
 
-//PINOUT V2
-#else
-  #define ButtonL       3 // D3  -> pin 6
-  #define Vpin          4 // D4  -> pin 1
-  #define Hpin          5 // D5  -> pin 2 
-  #define VQpin         6 // D6  -> pin 3
-  #define HQpin         7 // D7  -> pin 4
-  #define ButtonM       8 // D8  -> pin 5
-  #define ButtonR       9 // D9  -> pin 9
+  #define MOUSE_CLOCK  11
+  #define MOUSE_DATA   12
+  #define LED          13
 #endif
 
-  //-------------------------------------------------------------------------//
-  #define MOUSE_CLOCK  11 // D11 -> pin 5 (Mouse mini DIN plug) green
-  #define MOUSE_DATA   12 // D12 -> pin 1 (Mouse mini DIN plug) white
-  //-------------------------------------------------------------------------//
-  #define LED          13 // internal D2 LED
-#endif
-//=======================================//
+#define resolutionMax  3
+#define xyDividerMax   4
+#define xyDividerMin   1
+#define mMax          20
 
-#define DPIMax  3
-#define xyDividerMax 4
-#define xyDividerMin 1
-#define mMax 20
-
-const char* firmwareRevision    = "6.0";
-volatile uint16_t pinStateDelay = 3;   // 3 us, half the length of one pulse
-volatile int16_t  m_max         = mMax;  // 10 maximum number of pulses per cycle
-bool speedState                 = 0;
-byte xyDivider                  = xyDividerMin;
-byte speedDPI                   = 0;
+const char* firmwareRevision    = "6.2";
+int _mouse_Init                 = 0;
+volatile uint16_t pinStateDelay = 3;
+volatile int16_t  m_max         = mMax;
+bool speedState                 = false;
+byte xyDivider                  = xyDividerMax;
+byte resolution                 = 0;
 volatile int16_t x_m            = 0;
 volatile int16_t y_m            = 0;
 volatile int16_t z_m            = 0;
-bool loopSkip                   = false;
+int16_t x_acc                   = 0;
+int16_t y_acc                   = 0;
+uint8_t ledBlinksRemaining      = 0;
+unsigned long ledBlinkTimer     = 0;
 unsigned long _millis           = 0;
 
 CD32PS2MouseHandler mouse(MOUSE_CLOCK, MOUSE_DATA);
 
 void setup() {
-  #if defined(MOUSEDEBUGGER) || defined(COUNTERDEBUGGER) || defined(INITDEBUGGER)
-    Serial.begin(2000000);
-  #endif
-
-  speedDPI = EEPROM.read(0);
-  if (speedDPI > DPIMax) {
-    speedDPI = 0;
-    EEPROM.write(0, speedDPI);
-  }
-
-  xyDivider = EEPROM.read(1);
-  if (xyDivider > xyDividerMax) {
-    xyDivider = xyDividerMax;
-    EEPROM.write(1, xyDivider);
-  }
-
-  if (xyDivider < xyDividerMin) {
-    xyDivider = xyDividerMin;
-    EEPROM.write(1, xyDivider);
-  }
+  wdt_disable();
 
   pinMode(Vpin,    OUTPUT);
   pinMode(VQpin,   OUTPUT);
@@ -125,24 +85,37 @@ void setup() {
   digitalWrite(ButtonM, HIGH);
   digitalWrite(LED,     HIGH);
 
-  int _mouse_Init = mouse.initialise();
+  #if defined(MOUSEDEBUGGER)
+    Serial.begin(2000000);
+    unsigned long serialStart = millis();
+    while (!Serial && (millis() - serialStart < 2000));
+  #endif
 
-  if (_mouse_Init != 0xFA) {
+  resolution = EEPROM.read(0);
+  if (resolution > resolutionMax) {
+    resolution = 0;
+    EEPROM.write(0, resolution);
+  }
+
+  xyDivider = EEPROM.read(1);
+  if (xyDivider > xyDividerMax || xyDivider < xyDividerMin) {
+    xyDivider = xyDividerMax;
+    EEPROM.write(1, xyDivider);
+  }
+
+  while (_mouse_Init != 0xFA) {
+    _mouse_Init = mouse.try_initialise(); 
     
-    #if defined(INITDEBUGGER)
-      Serial.print("MOUSE_ERROR:");
+    #if defined(MOUSEDEBUGGER)
+      Serial.print("MOUSE_INIT:");
       Serial.print(_mouse_Init, HEX);
       Serial.print(";");
       Serial.println(mouse.mouse_timeout());
       Serial.flush();
     #endif
-
-    _mouse_Init = mouse.initialise(); 
   }
-  
-  //mouse.set_resolution(speedDPI);
 
-  #if defined(INITDEBUGGER)
+  #if defined(MOUSEDEBUGGER)
     Serial.print("FIRMWARE:");
     Serial.println(firmwareRevision);
     Serial.print("TYPE:");
@@ -162,56 +135,47 @@ void setup() {
 }
 
 void loop() {
-  mouse.get_device_id(); // reset mouse counters
-  
-  //if (mouse.mouse_timeout()) { // check mouse
-  //  wdt_enable(WDTO_15MS);
-  //  while (1) {delayMicroseconds(10);}
-  //}
+  if (mouse.mouse_timeout()) {
+    wdt_enable(WDTO_15MS);
+    while (1) { delayMicroseconds(2); }
+  }
 
   mouse.get_data();
 
   digitalWrite(ButtonL, !mouse.button(0));
-  digitalWrite(ButtonR, !mouse.button(2));
   digitalWrite(ButtonM, !mouse.button(1));
+  digitalWrite(ButtonR, !mouse.button(2));
 
-  if (xyDivider < 4) loopSkip = false;
-
-  if (!loopSkip) {
-    x_m = mouse.x_movement();
-    y_m = mouse.y_movement();
-  }
-  else {
-    x_m = 0;
-    y_m = 0;
-  }
-
-  loopSkip = !loopSkip;
-
-  z_m = mouse.z_movement();
-
+  // Changing DPI via the middle button (hold for > 800 ms)
   if (!mouse.button(1)) {
     _millis = millis();
     speedState = false;
   }
 
-  if (mouse.button(1) && !speedState ) {//&& ((millis() - _millis) > 1000)) {
+  if (mouse.button(1) && !speedState && ((millis() - _millis) > 800)) {
     speedState = true;
-    if (xyDivider > 1) {//(speedDPI == 0 && xyDivider > 1) {
+    if (xyDivider > xyDividerMin) {
       xyDivider -= 1;
     }
     else {
-      //if (speedDPI < DPIMax) speedDPI += 1;
-      //else {
-      //  speedDPI = 0;
-        xyDivider = xyDividerMax;
-      //}
+      xyDivider = xyDividerMax;
     }
-    EEPROM.write(0, speedDPI);
-    EEPROM.write(1, xyDivider);
-    //mouse.set_resolution(speedDPI);
 
-    #if defined(INITDEBUGGER)
+    // Reset sub-pixel accumulators when changing gear
+    x_acc = 0;
+    y_acc = 0;
+
+    // Trigger LED flashes (1 = fastest speed, 4 = slowest)
+    digitalWrite(LED, LOW);
+    ledBlinksRemaining = xyDivider * 2;
+    ledBlinkTimer = millis();
+
+    mouse.hold_incoming_data();
+    EEPROM.write(0, resolution);
+    EEPROM.write(1, xyDivider);
+    mouse.release_incoming_data();
+
+    #if defined(MOUSEDEBUGGER)
       Serial.print("RATE:");
       Serial.println(mouse.get_rate());
       Serial.print("RESOLUTION:");
@@ -221,6 +185,32 @@ void loop() {
       Serial.flush();
     #endif
   }
+
+  // Non-blocking LED blinking to indicate the current DPI setting
+  if (ledBlinksRemaining > 0 && (millis() - ledBlinkTimer >= 120)) {
+    ledBlinkTimer = millis();
+    digitalWrite(LED, !digitalRead(LED));
+    ledBlinksRemaining--;
+  }
+
+  int16_t raw_x = mouse.x_movement();
+  int16_t raw_y = mouse.y_movement();
+
+  // Reset the old remainder in the accumulator when the direction of motion changes
+  if ((raw_x > 0 && x_acc < 0) || (raw_x < 0 && x_acc > 0)) x_acc = 0;
+  if ((raw_y > 0 && y_acc < 0) || (raw_y < 0 && y_acc > 0)) y_acc = 0;
+
+  // Sub-pixel accumulator: we accumulate movement and perform division without losing the remainder
+  x_acc += raw_x;
+  y_acc += raw_y;
+
+  x_m = x_acc / xyDivider;
+  y_m = y_acc / xyDivider;
+
+  x_acc %= xyDivider;
+  y_acc %= xyDivider;
+
+  z_m = mouse.z_movement();
 
   #if defined(MOUSEDEBUGGER)
     if (x_m != 0 || y_m != 0 || z_m != 0) {
@@ -236,52 +226,26 @@ void loop() {
     }
   #endif
 
-//  if (z_m == 0) {
-    if (x_m != 0 || y_m != 0) {
+  if (x_m != 0 || y_m != 0) {
+    bool HcounterIsUp = (x_m >= 0);
+    x_m = abs(x_m);
+    if (x_m > m_max) x_m = m_max;
 
-      bool HcounterIsUp = (x_m >= 0) ? true : false;
-      x_m = abs(x_m);
+    bool VcounterIsUp = (y_m < 0);
+    y_m = abs(y_m);
+    if (y_m > m_max) y_m = m_max;
 
-      if (x_m > 0) {
-        x_m = (double)x_m / (double)xyDivider + 0.5;
-        if (x_m == 0) x_m = 1;
-        else if (x_m > m_max) x_m = m_max;
-      }
-
-      bool VcounterIsUp = (y_m >= 0) ? false : true;
-      y_m = abs(y_m);
-
-      if (y_m > 0) {
-        y_m = (double)y_m / (double)xyDivider + 0.5;
-        if (y_m == 0) y_m = 1;
-        else if (y_m > m_max) y_m = m_max;
-      }
-
-      pulseGenerator(HcounterIsUp, VcounterIsUp, pinStateDelay, x_m, y_m);
-    }
-//  }
-//  else {
-//    digitalWrite(ButtonL, 0);
-//    bool VcounterIsUp = (z_m >= 0) ? false : true;
-//    pulseGenerator(false, VcounterIsUp, pinStateDelay, 0, 3);
-// }
+    pulseGenerator(HcounterIsUp, VcounterIsUp, pinStateDelay, x_m, y_m);
+  }
 }
 
-void pulseGenerator(bool HcounterIsUp, bool VcounterIsUp ,uint16_t _pinStateDelay, uint8_t HPulsesPerStep, uint8_t VPulsesPerStep) {
+void pulseGenerator(bool HcounterIsUp, bool VcounterIsUp, uint16_t _pinStateDelay, uint8_t HPulsesPerStep, uint8_t VPulsesPerStep) {
 
   uint8_t _maxPulsesPerStep = (HPulsesPerStep > VPulsesPerStep) ? HPulsesPerStep : VPulsesPerStep; 
 
-  _pinStateDelay = _pinStateDelay * ((1.0 / (double)_maxPulsesPerStep) * (double)mMax);
+  _pinStateDelay = (_pinStateDelay * mMax) / _maxPulsesPerStep;
 
-  #if defined(COUNTERDEBUGGER)
-    Serial.print(HPulsesPerStep);
-    Serial.print("*");
-    Serial.print(VPulsesPerStep);
-    Serial.print("*");
-    Serial.println(_pinStateDelay);
-  #endif
-
-  for (uint8_t pulses = 0; _maxPulsesPerStep > pulses ; pulses++) {    
+  for (uint8_t pulses = 0; _maxPulsesPerStep > pulses; pulses++) {    
 
     delayMicroseconds(_pinStateDelay);
 

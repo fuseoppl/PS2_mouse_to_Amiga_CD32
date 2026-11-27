@@ -1,14 +1,20 @@
 #ifndef CD32PS2MouseHandler_h
-
 #define CD32PS2MouseHandler_h
 
-#define _ACK_ 0xFA
+#include <Arduino.h>
+
+#define _ACK_   0xFA
 #define _NOACK_ 0xFC
-#define _BAT_ 0xAA
+#define _BAT_   0xAA
 
 class CD32PS2MouseHandler
 {
   private:
+    uint8_t id;
+    uint8_t ack;
+    uint8_t _statusRequested;
+    uint8_t _resolutionRequested;
+    uint8_t _rateRequested;
     bool _mouse_timeout;
     int _clock_pin;
     int _data_pin;
@@ -19,19 +25,18 @@ class CD32PS2MouseHandler
     int8_t _z_movement;
     uint8_t _device_id;
     uint8_t read_data();
-    uint8_t read_byte();
-    int read_bit();
-    int16_t read_movement_xy(bool);
+    bool read_byte(uint8_t &data, unsigned long timeout_us = 10000);
+    bool waitClock(int state, unsigned long timeout_us = 10000);
+    int16_t read_movement_xy(bool sign_bit);
     int8_t read_movement_z();
-    uint8_t get_button_mask(int);
-    void pull_high(int);
-    void pull_low(int);
-    void write(int);
-    int try_initialise();
+    uint8_t get_button_mask(int button);
+    void pull_high(int pin);
+    void pull_low(int pin);
+    void write(int data);
 
   public:
-    CD32PS2MouseHandler(int, int);
-    int initialise();
+    CD32PS2MouseHandler(int clock_pin, int data_pin);
+    int try_initialise();
     bool mouse_timeout();
     int clock_pin();
     int data_pin();
@@ -44,8 +49,8 @@ class CD32PS2MouseHandler
     int x_movement();
     int y_movement();
     int z_movement();
-    bool button(int);
-    bool clicked(int);
+    bool button(int button_num);
+    bool clicked(int button_num);
     void get_data();
     uint8_t enable_data_reporting();
     uint8_t disable_data_reporting();
@@ -53,10 +58,10 @@ class CD32PS2MouseHandler
     void release_incoming_data();
     uint8_t set_remote_mode();
     uint8_t set_stream_mode();
-    uint8_t set_resolution(uint8_t);
+    uint8_t set_resolution(uint8_t resolution);
     uint8_t set_scaling_2_1();
     uint8_t set_scaling_1_1();
-    uint8_t set_sample_rate(uint8_t);
+    uint8_t set_sample_rate(uint8_t rate);
 };
 
 #endif

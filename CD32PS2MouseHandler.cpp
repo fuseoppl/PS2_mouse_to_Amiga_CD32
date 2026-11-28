@@ -69,7 +69,7 @@ uint8_t CD32PS2MouseHandler::get_button_mask(int button) {
   return mask;
 }
 
-int CD32PS2MouseHandler::try_initialise() {
+int CD32PS2MouseHandler::try_initialise(uint8_t resolution) {
   uint8_t dummy;
 
   pull_high(_clock_pin);
@@ -94,7 +94,8 @@ int CD32PS2MouseHandler::try_initialise() {
   if (set_sample_rate(80)     != _ACK_) return _NOACK_;
   _device_id = get_device_id();
 
-  if (set_resolution(0)       != _ACK_) return _NOACK_;
+  if (resolution > 3) resolution = 3;
+  if (set_resolution(resolution)       != _ACK_) return _NOACK_;
   if (set_scaling_1_1()       != _ACK_) return _NOACK_;
   if (set_sample_rate(200)    != _ACK_) return _NOACK_;
 
@@ -151,6 +152,7 @@ uint8_t CD32PS2MouseHandler::set_stream_mode() {
 }
 
 uint8_t CD32PS2MouseHandler::set_sample_rate(uint8_t rate) {
+  if (rate != 10 || rate != 20 || rate != 40 || rate != 60 || rate != 80 || rate != 100 || rate != 200) rate = 200;
   write(0xf3);
   if (read_byte(ack)) {
     write(rate);
@@ -196,6 +198,7 @@ uint8_t CD32PS2MouseHandler::disable_data_reporting() {
 }
 
 uint8_t CD32PS2MouseHandler::set_resolution(uint8_t resolution) {
+  if (resolution > 3) resolution = 3;
   write(0xe8);
   if (read_byte(ack)) {
     write(resolution);

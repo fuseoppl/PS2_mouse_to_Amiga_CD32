@@ -1,15 +1,21 @@
-//PS/2 to Amiga CD32 mouse translator v6.2
+//PS/2 to Amiga CD32 mouse translator v6.3
 #include <avr/wdt.h>
 #include <EEPROM.h>
 #include "CD32PS2MouseHandler.h"
 
+/*--------------------------------*/
 //#define MOUSEDEBUGGER
+//#define MOUSESCROLLWHELL
+/*--------------------------------*/
+
+#define xyDividerMax    4
+#define xyDividerMin    1
+#define mMax           20
+#define scrollingPulsesMultiplier 8
 
 #if defined(__AVR_ATmega32U4__)
   #define ATMEGA32
 #endif
-
-//#define MINIPINOUTV1
 
 #if defined(ATMEGA32)
   #define Vpin         A0
@@ -23,41 +29,24 @@
   #define MOUSE_CLOCK   3
   #define LED          13
 #else
-  #if defined(MINIPINOUTV1)
-    #define Vpin          3
-    #define Hpin          4
-    #define VQpin         5
-    #define HQpin         6
-    #define ButtonL       7
-    #define ButtonR       8
-    #define ButtonM       9
-  #else
-    #define ButtonL       3
-    #define Vpin          4
-    #define Hpin          5
-    #define VQpin         6
-    #define HQpin         7
-    #define ButtonM       8
-    #define ButtonR       9
-  #endif
-
+  #define ButtonL       3
+  #define Vpin          4
+  #define Hpin          5
+  #define VQpin         6
+  #define HQpin         7
+  #define ButtonM       8
+  #define ButtonR       9
   #define MOUSE_CLOCK  11
   #define MOUSE_DATA   12
   #define LED          13
 #endif
 
-#define resolutionMax  3
-#define xyDividerMax   4
-#define xyDividerMin   1
-#define mMax          20
-
-const char* firmwareRevision    = "6.2";
+const char* firmwareRevision    = "6.3";
 int _mouse_Init                 = 0;
 volatile uint16_t pinStateDelay = 3;
 volatile int16_t  m_max         = mMax;
 bool speedState                 = false;
 byte xyDivider                  = xyDividerMax;
-byte resolution                 = 0;
 volatile int16_t x_m            = 0;
 volatile int16_t y_m            = 0;
 volatile int16_t z_m            = 0;
@@ -86,16 +75,10 @@ void setup() {
   digitalWrite(LED,     HIGH);
 
   #if defined(MOUSEDEBUGGER)
-    Serial.begin(2000000);
+    Serial.begin(115200);
     unsigned long serialStart = millis();
     while (!Serial && (millis() - serialStart < 2000));
   #endif
-
-  resolution = EEPROM.read(0);
-  if (resolution > resolutionMax) {
-    resolution = 0;
-    EEPROM.write(0, resolution);
-  }
 
   xyDivider = EEPROM.read(1);
   if (xyDivider > xyDividerMax || xyDivider < xyDividerMin) {
@@ -104,7 +87,7 @@ void setup() {
   }
 
   while (_mouse_Init != 0xFA) {
-    _mouse_Init = mouse.try_initialise(); 
+    _mouse_Init = mouse.try_initialise(0); //resolution from 0 (modern mouse) to 3 (old mouse)
     
     #if defined(MOUSEDEBUGGER)
       Serial.print("MOUSE_INIT:");
@@ -171,7 +154,6 @@ void loop() {
     ledBlinkTimer = millis();
 
     mouse.hold_incoming_data();
-    EEPROM.write(0, resolution);
     EEPROM.write(1, xyDivider);
     mouse.release_incoming_data();
 
@@ -223,9 +205,34 @@ void loop() {
       Serial.print(mouse.button(0));
       Serial.print(mouse.button(1));
       Serial.println(mouse.button(2));
+      Serial.flush();
     }
   #endif
 
+  #if defined(MOUSESCROLLWHELL)
+  if (z_m != 0) {
+    // We calculate the number of scrolling pulses
+    uint8_t scrollPulses = constrain(abs(z_m) * scrollingPulsesMultiplier, 1, m_max);
+    bool scrollDown = (z_m < 0); // In PS/2, roll down is usually negative (check the opposite if necessary)
+
+    // 1. Press the left button and wait 1 PAL frame (22 ms) until the Amiga catches the slider
+    digitalWrite(ButtonL, LOW);
+    delay(22);
+
+    // 2. We move the slider vertically
+    pulseGenerator(false, scrollDown, pinStateDelay, 0, scrollPulses);
+    delay(22);
+
+    // 3. Release the left button and wait 1 PAL frame until the Amiga releases the slider
+    digitalWrite(ButtonL, HIGH);
+    delay(22);
+
+    // 4. We move the cursor back to the starting position so that it doesn't escape from the scroll bar!
+    pulseGenerator(false, !scrollDown, pinStateDelay, 0, scrollPulses);
+
+  }
+  else 
+  #endif  
   if (x_m != 0 || y_m != 0) {
     bool HcounterIsUp = (x_m >= 0);
     x_m = abs(x_m);

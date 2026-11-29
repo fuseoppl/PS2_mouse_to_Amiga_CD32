@@ -1,23 +1,21 @@
-//PS/2 to Amiga CD32 mouse translator v6.3
+//PS/2 to Amiga CD32 mouse translator v6.4
 #include <avr/wdt.h>
 #include <EEPROM.h>
 #include "CD32PS2MouseHandler.h"
 
 /*--------------------------------*/
-//#define MOUSEDEBUGGER
 //#define MOUSESCROLLWHELL
+//#define GENIUS //stream mode for mouse with bug
+//#define MOUSEDEBUGGER
 /*--------------------------------*/
 
+#define mouseResolution 0 //resolution from 0 (modern mouse) to 3 (old mouse)
+#define scrollingPulsesMultiplier 8
 #define xyDividerMax    4
 #define xyDividerMin    1
 #define mMax           20
-#define scrollingPulsesMultiplier 8
 
 #if defined(__AVR_ATmega32U4__)
-  #define ATMEGA32
-#endif
-
-#if defined(ATMEGA32)
   #define Vpin         A0
   #define VQpin        A1
   #define Hpin          9
@@ -27,7 +25,6 @@
   #define ButtonM       0
   #define MOUSE_DATA   11
   #define MOUSE_CLOCK   3
-  #define LED          13
 #else
   #define ButtonL       3
   #define Vpin          4
@@ -38,12 +35,12 @@
   #define ButtonR       9
   #define MOUSE_CLOCK  11
   #define MOUSE_DATA   12
-  #define LED          13
 #endif
 
-const char* firmwareRevision    = "6.3";
+#define LED            13
+
+const char* firmwareRevision    = "6.4";
 int _mouse_Init                 = 0;
-volatile uint16_t pinStateDelay = 3;
 volatile int16_t  m_max         = mMax;
 bool speedState                 = false;
 byte xyDivider                  = xyDividerMax;
@@ -56,7 +53,11 @@ uint8_t ledBlinksRemaining      = 0;
 unsigned long ledBlinkTimer     = 0;
 unsigned long _millis           = 0;
 
-CD32PS2MouseHandler mouse(MOUSE_CLOCK, MOUSE_DATA);
+#if defined(GENIUS)
+CD32PS2MouseHandler mouse(MOUSE_CLOCK, MOUSE_DATA, 1);
+#else
+CD32PS2MouseHandler mouse(MOUSE_CLOCK, MOUSE_DATA, 0);
+#endif
 
 void setup() {
   wdt_disable();
@@ -75,7 +76,7 @@ void setup() {
   digitalWrite(LED,     HIGH);
 
   #if defined(MOUSEDEBUGGER)
-    Serial.begin(115200);
+    Serial.begin(2000000);
     unsigned long serialStart = millis();
     while (!Serial && (millis() - serialStart < 2000));
   #endif
@@ -86,8 +87,8 @@ void setup() {
     EEPROM.write(1, xyDivider);
   }
 
-  while (_mouse_Init != 0xFA) {
-    _mouse_Init = mouse.try_initialise(0); //resolution from 0 (modern mouse) to 3 (old mouse)
+  while (_mouse_Init != _ACK_) {
+    _mouse_Init = mouse.try_initialise(mouseResolution);
     
     #if defined(MOUSEDEBUGGER)
       Serial.print("MOUSE_INIT:");
@@ -104,7 +105,14 @@ void setup() {
     Serial.print("TYPE:");
     Serial.println(mouse.get_device_id());
     Serial.print("STATUS:");
-    Serial.println(mouse.get_status());
+
+    uint8_t mouseStatus = mouse.get_status();
+    for (int bit = 7; bit >= 0; bit--)
+    {
+      Serial.print(bitRead(mouseStatus, bit));
+    }
+    Serial.println();
+
     Serial.print("RATE:");
     Serial.println(mouse.get_rate());
     Serial.print("RESOLUTION:");
@@ -118,10 +126,6 @@ void setup() {
 }
 
 void loop() {
-  if (mouse.mouse_timeout()) {
-    wdt_enable(WDTO_15MS);
-    while (1) { delayMicroseconds(2); }
-  }
 
   mouse.get_data();
 
@@ -153,15 +157,11 @@ void loop() {
     ledBlinksRemaining = xyDivider * 2;
     ledBlinkTimer = millis();
 
-    mouse.hold_incoming_data();
+    //mouse.hold_incoming_data();
     EEPROM.write(1, xyDivider);
-    mouse.release_incoming_data();
+    //mouse.release_incoming_data();
 
     #if defined(MOUSEDEBUGGER)
-      Serial.print("RATE:");
-      Serial.println(mouse.get_rate());
-      Serial.print("RESOLUTION:");
-      Serial.println(mouse.get_resolution());
       Serial.print("XY_DIVIDER:");
       Serial.println(xyDivider);
       Serial.flush();
@@ -220,7 +220,7 @@ void loop() {
     delay(22);
 
     // 2. We move the slider vertically
-    pulseGenerator(false, scrollDown, pinStateDelay, 0, scrollPulses);
+    pulseGenerator(false, scrollDown, 0, scrollPulses);
     delay(22);
 
     // 3. Release the left button and wait 1 PAL frame until the Amiga releases the slider
@@ -228,7 +228,7 @@ void loop() {
     delay(22);
 
     // 4. We move the cursor back to the starting position so that it doesn't escape from the scroll bar!
-    pulseGenerator(false, !scrollDown, pinStateDelay, 0, scrollPulses);
+    pulseGenerator(false, !scrollDown, 0, scrollPulses);
 
   }
   else 
@@ -242,15 +242,16 @@ void loop() {
     y_m = abs(y_m);
     if (y_m > m_max) y_m = m_max;
 
-    pulseGenerator(HcounterIsUp, VcounterIsUp, pinStateDelay, x_m, y_m);
+    pulseGenerator(HcounterIsUp, VcounterIsUp, x_m, y_m);
   }
 }
 
-void pulseGenerator(bool HcounterIsUp, bool VcounterIsUp, uint16_t _pinStateDelay, uint8_t HPulsesPerStep, uint8_t VPulsesPerStep) {
+void pulseGenerator(bool HcounterIsUp, bool VcounterIsUp, uint8_t HPulsesPerStep, uint8_t VPulsesPerStep) {
 
+  uint16_t _pinStateDelay = 3;
   uint8_t _maxPulsesPerStep = (HPulsesPerStep > VPulsesPerStep) ? HPulsesPerStep : VPulsesPerStep; 
 
-  _pinStateDelay = (_pinStateDelay * mMax) / _maxPulsesPerStep;
+  _pinStateDelay = (_pinStateDelay * m_max) / _maxPulsesPerStep;
 
   for (uint8_t pulses = 0; _maxPulsesPerStep > pulses; pulses++) {    
 

@@ -16,6 +16,7 @@ class CD32PS2MouseHandler
     uint8_t _resolutionRequested;
     uint8_t _rateRequested;
     bool _mouse_timeout;
+    bool _stream_mode;
     int _clock_pin;
     int _data_pin;
     uint8_t _last_status;
@@ -35,7 +36,7 @@ class CD32PS2MouseHandler
     void write(int data);
 
   public:
-    CD32PS2MouseHandler(int clock_pin, int data_pin);
+    CD32PS2MouseHandler(int clock_pin, int data_pin, bool stream_mode);
     int try_initialise(uint8_t resolution);
     bool mouse_timeout();
     int clock_pin();
@@ -50,7 +51,6 @@ class CD32PS2MouseHandler
     int y_movement();
     int z_movement();
     bool button(int button_num);
-    bool clicked(int button_num);
     void get_data();
     uint8_t enable_data_reporting();
     uint8_t disable_data_reporting();

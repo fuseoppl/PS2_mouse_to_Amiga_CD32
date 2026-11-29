@@ -1,12 +1,16 @@
 #include <Arduino.h>
 #include "CD32PS2MouseHandler.h"
 
-CD32PS2MouseHandler::CD32PS2MouseHandler(int clock_pin, int data_pin) {
+CD32PS2MouseHandler::CD32PS2MouseHandler(int clock_pin, int data_pin, bool stream_mode) {
+  _stream_mode = stream_mode;
   _mouse_timeout = false;
   _clock_pin = clock_pin;
   _data_pin = data_pin;
   _device_id = 0x0;
-  _last_status = 0x0;
+  _x_movement = 0;
+  _y_movement = 0;
+  _z_movement = 0;
+  _status = 0;
 }
 
 bool CD32PS2MouseHandler::mouse_timeout() {
@@ -41,15 +45,6 @@ bool CD32PS2MouseHandler::button(int button_num) {
   return (bool)(_status & get_button_mask(button_num));
 }
 
-bool CD32PS2MouseHandler::clicked(int button_num) {
-  if (button(button_num) && !(bool)(_last_status & get_button_mask(button_num))) {
-    return true;
-  }
-  else {
-    return false;
-  }
-}
-
 uint8_t CD32PS2MouseHandler::get_button_mask(int button) {
   uint8_t mask = 0;
   switch (button) {
@@ -77,11 +72,11 @@ int CD32PS2MouseHandler::try_initialise(uint8_t resolution) {
 
   delay(600);
   while (read_byte(dummy, 5000)) {
-    // Clear any welcome bytes sent by the mouse upon power-up
+    //1. Clear any welcome bytes sent by the mouse upon power-up
   }
 
   // 2. Send a full reset (0xFF) - the mouse responds with: 0xFA (ACK), then after ~300ms with 0xAA (BAT), followed by 0x00 (ID)
-  if (reset_mode() != _ACK_) return _NOACK_;
+  if (reset_mode()               != _ACK_) return _NOACK_;
   // Wait up to 600 ms for the BAT (0xAA) self-test to complete
   if (!read_byte(dummy, 600000) || dummy != _BAT_) return _NOACK_;
 
@@ -89,20 +84,22 @@ int CD32PS2MouseHandler::try_initialise(uint8_t resolution) {
   if (!read_byte(dummy, 50000)) return _NOACK_;
 
   // 3. Scroll wheel unlock sequence (IntelliMouse)
-  if (set_sample_rate(200)    != _ACK_) return _NOACK_;
-  if (set_sample_rate(100)    != _ACK_) return _NOACK_;
-  if (set_sample_rate(80)     != _ACK_) return _NOACK_;
+  if (set_sample_rate(200)       != _ACK_) return _NOACK_;
+  if (set_sample_rate(100)       != _ACK_) return _NOACK_;
+  if (set_sample_rate(80)        != _ACK_) return _NOACK_;
   _device_id = get_device_id();
 
   if (resolution > 3) resolution = 3;
-  if (set_resolution(resolution)       != _ACK_) return _NOACK_;
-  if (set_scaling_1_1()       != _ACK_) return _NOACK_;
-  if (set_sample_rate(200)    != _ACK_) return _NOACK_;
-
-  //if (set_stream_mode()       != _ACK_) return _NOACK_;
-  //if (enable_data_reporting() != _ACK_) return _NOACK_;
+  if (set_resolution(resolution) != _ACK_) return _NOACK_;
+  if (set_scaling_1_1()          != _ACK_) return _NOACK_;
+  if (set_sample_rate(200)       != _ACK_) return _NOACK_;
   
-  if (set_remote_mode() != _ACK_) return _NOACK_;
+  if(_stream_mode) {
+    if (set_stream_mode()        != _ACK_) return _NOACK_;
+    if (enable_data_reporting()  != _ACK_) return _NOACK_;
+  }
+  else
+    if (set_remote_mode()        != _ACK_) return _NOACK_;
 
   return _ACK_;
 }
@@ -152,7 +149,7 @@ uint8_t CD32PS2MouseHandler::set_stream_mode() {
 }
 
 uint8_t CD32PS2MouseHandler::set_sample_rate(uint8_t rate) {
-  if (rate != 10 || rate != 20 || rate != 40 || rate != 60 || rate != 80 || rate != 100 || rate != 200) rate = 200;
+  if (rate != 10 & rate != 20 & rate != 40 & rate != 60 & rate != 80 & rate != 100 & rate != 200) rate = 200;
   write(0xf3);
   if (read_byte(ack)) {
     write(rate);
@@ -256,14 +253,18 @@ uint8_t CD32PS2MouseHandler::get_rate() {
 }
 
 void CD32PS2MouseHandler::get_data() {
-  _last_status = _status;
 
-  // We send 0xEB (Read Data) and wait for 0xFA (ACK)
-  if (read_data() != _ACK_) {
-    _x_movement = 0;
-    _y_movement = 0;
-    _z_movement = 0;
-    return;
+  if(_stream_mode) {
+    enable_data_reporting();
+  }
+  else {
+    // We send 0xEB (Read Data) and wait for 0xFA (ACK)
+    if (read_data() != _ACK_) {
+      _x_movement = 0;
+      _y_movement = 0;
+      _z_movement = 0;
+      return;
+    }
   }
 
   uint8_t new_status;
@@ -309,6 +310,7 @@ int8_t CD32PS2MouseHandler::read_movement_z() {
   else {
     value &= 0x0F;
   }
+
   return value;
 }
 
@@ -328,7 +330,7 @@ void CD32PS2MouseHandler::write(int data) {
 
   unsigned long start_time = millis();
 
-  while (digitalRead(_clock_pin)) {  
+  while (digitalRead(_clock_pin)) {  //DOWN
     if (millis() - start_time > 100) {
       pull_high(_data_pin);
       _mouse_timeout = true;
@@ -337,6 +339,7 @@ void CD32PS2MouseHandler::write(int data) {
     delayMicroseconds(2);
   }
 
+//write data & calculate parity--------------------------------------
   for (i = 0; i < 8; i++) {
     if (data & 0x01) {
       pull_high(_data_pin);
@@ -345,25 +348,35 @@ void CD32PS2MouseHandler::write(int data) {
       pull_low(_data_pin);
     }
 
-    while (!digitalRead(_clock_pin)) { delayMicroseconds(2); }
-    while (digitalRead(_clock_pin))  { delayMicroseconds(2); }
+    while (!digitalRead(_clock_pin)) { delayMicroseconds(2); } //UP
+    //mouse reads the data
+    while (digitalRead(_clock_pin))  { delayMicroseconds(2); } //DOWN
+    //we can change the data
     parity = parity ^ (data & 0x01);
     data = data >> 1;
   }
+//end write data & calculate parity-----------------------------------
 
+//write parity--------------------------------------------------------
   if (parity) {
     pull_high(_data_pin);
   }
   else {
     pull_low(_data_pin);
   }
+  while (!digitalRead(_clock_pin)) { delayMicroseconds(2); } //UP
+  //mouse reads the data
+  while (digitalRead(_clock_pin))  { delayMicroseconds(2); } //DOWN
+  //we can change the data
+//end write parity-----------------------------------------------------
 
-  while (!digitalRead(_clock_pin)) { delayMicroseconds(2); }
-  while (digitalRead(_clock_pin))  { delayMicroseconds(2); }
+//stop bit-------------------------------------------------------------
   pull_high(_data_pin);
-  while (digitalRead(_data_pin))   { delayMicroseconds(2); }
-  while (digitalRead(_clock_pin))  { delayMicroseconds(2); }
-  while ((!digitalRead(_clock_pin)) || (!digitalRead(_data_pin))) { delayMicroseconds(2); }
+  delayMicroseconds(2);
+  while (digitalRead(_data_pin))   { delayMicroseconds(2); } //DOWN (MOUSE ACK)
+//end stop bit---------------------------------------------------------
+
+  while ((!digitalRead(_clock_pin)) || (!digitalRead(_data_pin))) { delayMicroseconds(2); } // CLOCK UP & DATA UP - END OF TRANSMISSION
 
   _mouse_timeout = false;
 }

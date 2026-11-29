@@ -9,6 +9,7 @@ Tested on PS/2 mouses:
 
 * Perixx PERIMICE-201 - set resolution 0
 * NEW3P - set resolution 0
+* Genius DX-110 - set resolution 0, uncomment GENIUS
 * Logitech M-SBF96 - set resolution 3
 
 DFRobot Beetle Board <-> Amiga DB9

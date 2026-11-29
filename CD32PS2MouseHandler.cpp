@@ -3,7 +3,6 @@
 
 CD32PS2MouseHandler::CD32PS2MouseHandler(int clock_pin, int data_pin, bool stream_mode) {
   _stream_mode = stream_mode;
-  _mouse_timeout = false;
   _clock_pin = clock_pin;
   _data_pin = data_pin;
   _device_id = 0x0;
@@ -11,10 +10,6 @@ CD32PS2MouseHandler::CD32PS2MouseHandler(int clock_pin, int data_pin, bool strea
   _y_movement = 0;
   _z_movement = 0;
   _status = 0;
-}
-
-bool CD32PS2MouseHandler::mouse_timeout() {
-  return _mouse_timeout;
 }
 
 int CD32PS2MouseHandler::clock_pin() {
@@ -89,7 +84,6 @@ int CD32PS2MouseHandler::try_initialise(uint8_t resolution) {
   if (set_sample_rate(80)        != _ACK_) return _NOACK_;
   _device_id = get_device_id();
 
-  if (resolution > 3) resolution = 3;
   if (set_resolution(resolution) != _ACK_) return _NOACK_;
   if (set_scaling_1_1()          != _ACK_) return _NOACK_;
   if (set_sample_rate(200)       != _ACK_) return _NOACK_;
@@ -317,7 +311,6 @@ int8_t CD32PS2MouseHandler::read_movement_z() {
 void CD32PS2MouseHandler::write(int data) {
   char i;
   char parity = 1;
-  _mouse_timeout = false;
   
   pull_high(_data_pin);
   pull_high(_clock_pin);
@@ -333,7 +326,6 @@ void CD32PS2MouseHandler::write(int data) {
   while (digitalRead(_clock_pin)) {  //DOWN
     if (millis() - start_time > 100) {
       pull_high(_data_pin);
-      _mouse_timeout = true;
       return;
     }
     delayMicroseconds(2);
@@ -377,8 +369,6 @@ void CD32PS2MouseHandler::write(int data) {
 //end stop bit---------------------------------------------------------
 
   while ((!digitalRead(_clock_pin)) || (!digitalRead(_data_pin))) { delayMicroseconds(2); } // CLOCK UP & DATA UP - END OF TRANSMISSION
-
-  _mouse_timeout = false;
 }
 
 bool CD32PS2MouseHandler::waitClock(int state, unsigned long timeout_us) {
@@ -402,44 +392,30 @@ bool CD32PS2MouseHandler::read_byte(uint8_t &data, unsigned long timeout_us) {
   uint8_t parityCheck = 0;
 
   // We wait for the first start bit for a specified timeout_us (10 ms in the loop, 600 ms after a reset)
-  if (!waitClock(LOW, timeout_us)) {
-    return false;
-  }
-  
-  if (digitalRead(_data_pin) != LOW) {
-    _mouse_timeout = true;
-    return false;
-  }
-  if (!waitClock(HIGH)) { _mouse_timeout = true; return false; }
+  if (!waitClock(LOW, timeout_us)) { return false; }
+  if (digitalRead(_data_pin) != LOW) { return false; }
+  if (!waitClock(HIGH)) { return false; }
 
   for (int i = 0; i < 8; i++) {
-    if (!waitClock(LOW)) { _mouse_timeout = true; return false; }
+    if (!waitClock(LOW)) { return false; }
     
     if (digitalRead(_data_pin) == HIGH) {
       temp_data |= (1 << i);
       parityCheck++;
     }
     
-    if (!waitClock(HIGH)) { _mouse_timeout = true; return false; }
+    if (!waitClock(HIGH)) { return false; }
   }
 
-  if (!waitClock(LOW)) { _mouse_timeout = true; return false; }
+  if (!waitClock(LOW)) { return false; }
   int parityBit = digitalRead(_data_pin);
-  if (((parityCheck + parityBit) % 2) == 0) {
-    _mouse_timeout = true;
-    return false;
-  }
-  if (!waitClock(HIGH)) { _mouse_timeout = true; return false; }
-
-  if (!waitClock(LOW)) { _mouse_timeout = true; return false; }
-  if (digitalRead(_data_pin) != HIGH) {
-    _mouse_timeout = true;
-    return false;
-  }
-  if (!waitClock(HIGH)) { _mouse_timeout = true; return false; }
+  if (((parityCheck + parityBit) % 2) == 0) { return false; }
+  if (!waitClock(HIGH)) { return false; }
+  if (!waitClock(LOW)) { return false; }
+  if (digitalRead(_data_pin) != HIGH) { return false; }
+  if (!waitClock(HIGH)) { return false; }
 
   data = temp_data;
-  _mouse_timeout = false;
   return true;
 }
 

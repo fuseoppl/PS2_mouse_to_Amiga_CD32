@@ -1,21 +1,21 @@
-//PS/2 to Amiga CD32 mouse translator v6.4
-#include <avr/wdt.h>
+//PS/2 to Amiga CD32 mouse translator v6.5
+//#include <avr/wdt.h>
 #include <EEPROM.h>
 #include "CD32PS2MouseHandler.h"
 
 /*--------------------------------*/
 //#define MOUSESCROLLWHELL
+//#define OLDMOUSE //low DPI eg.: Logitech M-SBF96
 //#define GENIUS //stream mode for mouse with bug
 //#define MOUSEDEBUGGER
 /*--------------------------------*/
 
-#define mouseResolution 0 //resolution from 0 (modern mouse) to 3 (old mouse)
 #define scrollingPulsesMultiplier 8
 #define xyDividerMax    4
 #define xyDividerMin    1
 #define mMax           20
 
-#if defined(__AVR_ATmega32U4__)
+#if defined(__AVR_ATmega32U4__) //Leonardo
   #define Vpin         A0
   #define VQpin        A1
   #define Hpin          9
@@ -39,7 +39,13 @@
 
 #define LED            13
 
-const char* firmwareRevision    = "6.4";
+#if defined(OLDMOUSE)
+  #define mouseResolution 3
+#else
+  #define mouseResolution 0
+#endif
+
+const char* firmwareRevision    = "6.5";
 int _mouse_Init                 = 0;
 volatile int16_t  m_max         = mMax;
 bool speedState                 = false;
@@ -60,7 +66,7 @@ CD32PS2MouseHandler mouse(MOUSE_CLOCK, MOUSE_DATA, 0);
 #endif
 
 void setup() {
-  wdt_disable();
+  //wdt_disable();
 
   pinMode(Vpin,    OUTPUT);
   pinMode(VQpin,   OUTPUT);

@@ -98,9 +98,7 @@ void setup() {
     
     #if defined(MOUSEDEBUGGER)
       Serial.print("MOUSE_INIT:");
-      Serial.print(_mouse_Init, HEX);
-      Serial.print(";");
-      Serial.println(mouse.mouse_timeout());
+      Serial.println(_mouse_Init, HEX);
       Serial.flush();
     #endif
   }
